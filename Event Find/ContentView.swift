@@ -11,23 +11,10 @@ struct ContentView: View {
     @StateObject private var authManager = AuthManager()
     @StateObject private var eventManager = EventManager(startListening: false)
 
-    private let violet = Color(red: 0.42, green: 0.15, blue: 0.82)
-
     var body: some View {
         Group {
             if authManager.isAuthenticated {
-                TabView {
-                    HomeView(authManager: authManager, eventManager: eventManager)
-                        .tabItem {
-                            Label("Events", systemImage: "calendar")
-                        }
-
-                    ProfileView(authManager: authManager)
-                        .tabItem {
-                            Label("Profile", systemImage: "person")
-                        }
-                }
-                .tint(violet)
+                HomeView(authManager: authManager, eventManager: eventManager)
             } else {
                 AuthView(authManager: authManager)
             }

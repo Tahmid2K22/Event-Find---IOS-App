@@ -3,7 +3,55 @@ import FirebaseCore
 import FirebaseFirestore
 import Foundation
 
-struct UpcomingEvent: Identifiable, Hashable {
+enum FirestoreJSON {
+    static func decode<T: Decodable>(_ type: T.Type, from data: [String: Any], documentID: String? = nil) -> T? {
+        var raw = data
+        if let documentID {
+            raw["id"] = documentID
+        }
+        let sanitized = sanitizeDictionary(raw)
+        guard
+            JSONSerialization.isValidJSONObject(sanitized),
+            let jsonData = try? JSONSerialization.data(withJSONObject: sanitized)
+        else {
+            return nil
+        }
+        return try? JSONDecoder().decode(T.self, from: jsonData)
+    }
+
+    private static func sanitizeDictionary(_ dict: [String: Any]) -> [String: Any] {
+        var result: [String: Any] = [:]
+        for (key, value) in dict {
+            if let sanitizedValue = sanitizeValue(value) {
+                result[key] = sanitizedValue
+            }
+        }
+        return result
+    }
+
+    private static func sanitizeValue(_ value: Any) -> Any? {
+        switch value {
+        case let timestamp as Timestamp:
+            return timestamp.dateValue().timeIntervalSince1970
+        case let date as Date:
+            return date.timeIntervalSince1970
+        case let reference as DocumentReference:
+            return reference.path
+        case let geoPoint as GeoPoint:
+            return ["latitude": geoPoint.latitude, "longitude": geoPoint.longitude]
+        case let array as [Any]:
+            return array.compactMap { sanitizeValue($0) }
+        case let dict as [String: Any]:
+            return sanitizeDictionary(dict)
+        case is String, is NSNumber, is NSNull:
+            return value
+        default:
+            return nil
+        }
+    }
+}
+
+struct UpcomingEvent: Identifiable, Hashable, Decodable {
     let id: String
     let title: String
     let month: String
@@ -15,6 +63,22 @@ struct UpcomingEvent: Identifiable, Hashable {
     let description: String
     let eventDate: Date
     let createdBy: String
+    let goingCount: Int
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case title
+        case month
+        case day
+        case time
+        case location
+        case category
+        case price
+        case description
+        case eventDate
+        case createdBy
+        case goingCount
+    }
 
     init(
         id: String = UUID().uuidString,
@@ -27,7 +91,8 @@ struct UpcomingEvent: Identifiable, Hashable {
         price: String,
         description: String,
         eventDate: Date = Date(),
-        createdBy: String = ""
+        createdBy: String = "",
+        goingCount: Int = 0
     ) {
         self.id = id
         self.title = title
@@ -40,20 +105,20 @@ struct UpcomingEvent: Identifiable, Hashable {
         self.description = description
         self.eventDate = eventDate
         self.createdBy = createdBy
+        self.goingCount = max(0, goingCount)
     }
 
-    init?(document: QueryDocumentSnapshot) {
-        let data = document.data()
-        guard
-            let title = data["title"] as? String,
-            let location = data["location"] as? String,
-            let category = data["category"] as? String
-        else {
-            return nil
-        }
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
 
-        let timestamp = data["eventDate"] as? Timestamp
-        let date = timestamp?.dateValue() ?? Date()
+        self.id = try container.decodeIfPresent(String.self, forKey: .id) ?? UUID().uuidString
+        self.title = try container.decode(String.self, forKey: .title)
+        self.location = try container.decode(String.self, forKey: .location)
+        self.category = try container.decode(String.self, forKey: .category)
+
+        let timestamp = try container.decodeIfPresent(Double.self, forKey: .eventDate)
+        let date = timestamp.map { Date(timeIntervalSince1970: $0) } ?? Date()
+        self.eventDate = date
 
         let monthFormatter = DateFormatter()
         monthFormatter.dateFormat = "MMM"
@@ -62,17 +127,18 @@ struct UpcomingEvent: Identifiable, Hashable {
         let timeFormatter = DateFormatter()
         timeFormatter.dateFormat = "h:mm a"
 
-        self.id = document.documentID
-        self.title = title
-        self.eventDate = date
-        self.month = (data["month"] as? String) ?? monthFormatter.string(from: date).uppercased()
-        self.day = (data["day"] as? String) ?? dayFormatter.string(from: date)
-        self.time = (data["time"] as? String) ?? timeFormatter.string(from: date)
-        self.location = location
-        self.category = category
-        self.price = (data["price"] as? String) ?? "Free"
-        self.description = (data["description"] as? String) ?? ""
-        self.createdBy = (data["createdBy"] as? String) ?? ""
+        self.month = try container.decodeIfPresent(String.self, forKey: .month)
+            ?? monthFormatter.string(from: date).uppercased()
+        self.day = try container.decodeIfPresent(String.self, forKey: .day)
+            ?? dayFormatter.string(from: date)
+        self.time = try container.decodeIfPresent(String.self, forKey: .time)
+            ?? timeFormatter.string(from: date)
+
+        let rawPrice = try container.decodeIfPresent(String.self, forKey: .price) ?? "Free"
+        self.price = UpcomingEvent.formatPrice(rawPrice)
+        self.description = try container.decodeIfPresent(String.self, forKey: .description) ?? ""
+        self.createdBy = try container.decodeIfPresent(String.self, forKey: .createdBy) ?? ""
+        self.goingCount = max(0, try container.decodeIfPresent(Int.self, forKey: .goingCount) ?? 0)
     }
 
     static let previewEvents: [UpcomingEvent] = [
@@ -85,7 +151,8 @@ struct UpcomingEvent: Identifiable, Hashable {
             location: "Downtown Tech Hub",
             category: "Tech",
             price: "Free",
-            description: "Join local iOS engineers for lightning talks, SwiftUI demos, and networking."
+            description: "Join local iOS engineers for lightning talks, SwiftUI demos, and networking.",
+            goingCount: 25
         ),
         UpcomingEvent(
             id: "preview-2",
@@ -95,10 +162,27 @@ struct UpcomingEvent: Identifiable, Hashable {
             time: "7:30 PM",
             location: "City Hall Auditorium",
             category: "Music",
-            price: "$15",
-            description: "An intimate evening featuring acoustic performances from regional indie artists."
+            price: "15 TK",
+            description: "An intimate evening featuring acoustic performances from regional indie artists.",
+            goingCount: 18
         )
     ]
+
+    static func formatPrice(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty || trimmed.caseInsensitiveCompare("free") == .orderedSame {
+            return "Free"
+        }
+
+        var cleaned = trimmed.replacingOccurrences(of: "$", with: "")
+        cleaned = cleaned.replacingOccurrences(
+            of: #"(?i)\btk\b"#,
+            with: "",
+            options: .regularExpression
+        )
+        cleaned = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
+        return cleaned.isEmpty ? "Free" : "\(cleaned) TK"
+    }
 }
 
 @MainActor
@@ -131,7 +215,6 @@ final class EventManager: ObservableObject {
 
         listener = Firestore.firestore()
             .collection("events")
-            .order(by: "eventDate", descending: false)
             .addSnapshotListener { [weak self] snapshot, error in
                 Task { @MainActor [weak self] in
                     guard let self else { return }
@@ -142,7 +225,14 @@ final class EventManager: ObservableObject {
                     }
                     self.errorMessage = nil
                     let docs = snapshot?.documents ?? []
-                    self.events = docs.compactMap { UpcomingEvent(document: $0) }
+                    self.events = docs
+                        .compactMap { FirestoreJSON.decode(UpcomingEvent.self, from: $0.data(), documentID: $0.documentID) }
+                        .sorted {
+                            if $0.goingCount != $1.goingCount {
+                                return $0.goingCount > $1.goingCount
+                            }
+                            return $0.eventDate < $1.eventDate
+                        }
                 }
             }
     }
@@ -156,16 +246,83 @@ final class EventManager: ObservableObject {
         description: String,
         userID: String
     ) async -> Bool {
-        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedLocation = location.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedPrice = price.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedDescription = description.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        guard !trimmedTitle.isEmpty, !trimmedLocation.isEmpty, !trimmedDescription.isEmpty else {
-            errorMessage = "Please fill in title, location, and description."
+        guard var eventData = validatedEventData(
+            title: title,
+            category: category,
+            date: date,
+            location: location,
+            price: price,
+            description: description
+        ) else {
             return false
         }
 
+        guard FirebaseApp.app() != nil else {
+            errorMessage = "Firebase is not configured."
+            return false
+        }
+
+        eventData["createdBy"] = userID
+        eventData["goingCount"] = 0
+        eventData["createdAt"] = FieldValue.serverTimestamp()
+
+        isSaving = true
+        errorMessage = nil
+        defer { isSaving = false }
+
+        do {
+            _ = try await Firestore.firestore().collection("events").addDocument(data: eventData)
+            return true
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    func updateEvent(
+        eventID: String,
+        title: String,
+        category: String,
+        date: Date,
+        location: String,
+        price: String,
+        description: String
+    ) async -> Bool {
+        guard var eventData = validatedEventData(
+            title: title,
+            category: category,
+            date: date,
+            location: location,
+            price: price,
+            description: description
+        ) else {
+            return false
+        }
+
+        guard FirebaseApp.app() != nil else {
+            errorMessage = "Firebase is not configured."
+            return false
+        }
+
+        eventData["updatedAt"] = FieldValue.serverTimestamp()
+
+        isSaving = true
+        errorMessage = nil
+        defer { isSaving = false }
+
+        do {
+            try await Firestore.firestore()
+                .collection("events")
+                .document(eventID)
+                .setData(eventData, merge: true)
+            return true
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    func deleteEvent(eventID: String) async -> Bool {
         guard FirebaseApp.app() != nil else {
             errorMessage = "Firebase is not configured."
             return false
@@ -175,6 +332,36 @@ final class EventManager: ObservableObject {
         errorMessage = nil
         defer { isSaving = false }
 
+        do {
+            try await Firestore.firestore()
+                .collection("events")
+                .document(eventID)
+                .delete()
+            return true
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    private func validatedEventData(
+        title: String,
+        category: String,
+        date: Date,
+        location: String,
+        price: String,
+        description: String
+    ) -> [String: Any]? {
+        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedLocation = location.trimmingCharacters(in: .whitespacesAndNewlines)
+        let formattedPrice = UpcomingEvent.formatPrice(price)
+        let trimmedDescription = description.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        guard !trimmedTitle.isEmpty, !trimmedLocation.isEmpty, !trimmedDescription.isEmpty else {
+            errorMessage = "Please fill in title, location, and description."
+            return nil
+        }
+
         let monthFormatter = DateFormatter()
         monthFormatter.dateFormat = "MMM"
         let dayFormatter = DateFormatter()
@@ -182,7 +369,7 @@ final class EventManager: ObservableObject {
         let timeFormatter = DateFormatter()
         timeFormatter.dateFormat = "h:mm a"
 
-        let eventData: [String: Any] = [
+        return [
             "title": trimmedTitle,
             "category": category,
             "eventDate": Timestamp(date: date),
@@ -190,18 +377,8 @@ final class EventManager: ObservableObject {
             "day": dayFormatter.string(from: date),
             "time": timeFormatter.string(from: date),
             "location": trimmedLocation,
-            "price": trimmedPrice.isEmpty ? "Free" : trimmedPrice,
-            "description": trimmedDescription,
-            "createdBy": userID,
-            "createdAt": FieldValue.serverTimestamp()
+            "price": formattedPrice,
+            "description": trimmedDescription
         ]
-
-        do {
-            _ = try await Firestore.firestore().collection("events").addDocument(data: eventData)
-            return true
-        } catch {
-            errorMessage = error.localizedDescription
-            return false
-        }
     }
 }

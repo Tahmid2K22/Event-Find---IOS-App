@@ -1,5 +1,29 @@
 import SwiftUI
 
+struct NavBackButton: View {
+    @Environment(\.dismiss) private var dismiss
+    private let violet = Color(red: 0.42, green: 0.15, blue: 0.82)
+
+    var body: some View {
+        Button {
+            dismiss()
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "chevron.left")
+                    .font(.subheadline.weight(.semibold))
+                Text("Back")
+                    .font(.subheadline.weight(.medium))
+            }
+            .foregroundStyle(violet)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(violet.opacity(0.1))
+            .clipShape(Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
 struct HomeView: View {
     @ObservedObject var authManager: AuthManager
     @ObservedObject var eventManager: EventManager
@@ -9,6 +33,7 @@ struct HomeView: View {
 
     @State private var searchText = ""
     @State private var selectedCategory = "All"
+    @State private var eventToEdit: UpcomingEvent?
 
     private var filteredEvents: [UpcomingEvent] {
         eventManager.events.filter { event in
@@ -39,21 +64,36 @@ struct HomeView: View {
 
                         Spacer()
 
-                        NavigationLink {
-                            AddEventView(
-                                eventManager: eventManager,
-                                userID: authManager.currentUserID
-                            )
-                        } label: {
-                            Image(systemName: "plus")
-                                .font(.headline)
-                                .foregroundStyle(Color.white)
-                                .padding(10)
-                                .background(violet)
-                                .clipShape(Circle())
+                        HStack(spacing: 10) {
+                            NavigationLink {
+                                ProfileView(authManager: authManager, eventManager: eventManager)
+                            } label: {
+                                Image(systemName: "person.fill")
+                                    .font(.headline)
+                                    .foregroundStyle(violet)
+                                    .padding(10)
+                                    .background(violet.opacity(0.1))
+                                    .clipShape(Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Profile")
+
+                            NavigationLink {
+                                AddEventView(
+                                    eventManager: eventManager,
+                                    userID: authManager.currentUserID
+                                )
+                            } label: {
+                                Image(systemName: "plus")
+                                    .font(.headline)
+                                    .foregroundStyle(Color.white)
+                                    .padding(10)
+                                    .background(violet)
+                                    .clipShape(Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Add Event")
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Add Event")
                     }
 
                     HStack(spacing: 10) {
@@ -144,59 +184,75 @@ struct HomeView: View {
                     } else {
                         LazyVStack(spacing: 14) {
                             ForEach(filteredEvents) { event in
-                                let isSaved = authManager.profile.savedEventIDs.contains(event.id)
+                                let isCreator = !authManager.currentUserID.isEmpty && event.createdBy == authManager.currentUserID
 
                                 NavigationLink(value: event) {
-                                    HStack(alignment: .top, spacing: 14) {
-                                        VStack(spacing: 2) {
-                                            Text(event.month)
-                                                .font(.caption2.bold())
+                                    VStack(alignment: .leading, spacing: 10) {
+                                        HStack(spacing: 6) {
+                                            Text(event.category)
+                                                .font(.caption.weight(.semibold))
                                                 .foregroundStyle(violet)
+                                                .padding(.horizontal, 10)
+                                                .padding(.vertical, 4)
+                                                .background(violet.opacity(0.1))
+                                                .clipShape(Capsule())
 
-                                            Text(event.day)
-                                                .font(.title2.bold())
-                                                .foregroundStyle(violet)
+                                            Spacer()
+
+                                            Text(event.price)
+                                                .font(.caption.weight(.semibold))
+                                                .foregroundStyle(Color.secondary)
                                         }
-                                        .frame(width: 54, height: 60)
-                                        .background(violet.opacity(0.09))
-                                        .clipShape(RoundedRectangle(cornerRadius: 12))
 
-                                        VStack(alignment: .leading, spacing: 8) {
-                                            HStack {
-                                                Text(event.category)
-                                                    .font(.caption.weight(.semibold))
+                                        HStack(alignment: .center, spacing: 12) {
+                                            VStack(spacing: 2) {
+                                                Text(event.month)
+                                                    .font(.caption2.bold())
+                                                    .foregroundStyle(violet)
+
+                                                Text(event.day)
+                                                    .font(.title2.bold())
+                                                    .foregroundStyle(violet)
+                                            }
+                                            .frame(width: 54, height: 60)
+                                            .background(violet.opacity(0.09))
+                                            .clipShape(RoundedRectangle(cornerRadius: 12))
+
+                                            VStack(alignment: .leading, spacing: 6) {
+                                                Text(event.title)
+                                                    .font(.headline)
+                                                    .foregroundStyle(Color.primary)
+                                                    .multilineTextAlignment(.leading)
+
+                                                VStack(alignment: .leading, spacing: 4) {
+                                                    Label(event.time, systemImage: "clock")
+                                                    Label(event.location, systemImage: "mappin.and.ellipse")
+                                                    Label("\(event.goingCount) going", systemImage: "checkmark.circle")
+                                                }
+                                                .font(.subheadline)
+                                                .foregroundStyle(Color.secondary)
+                                            }
+
+                                            Spacer(minLength: 0)
+
+                                            if isCreator {
+                                                Button {
+                                                    eventToEdit = event
+                                                } label: {
+                                                    VStack(spacing: 4) {
+                                                        Image(systemName: "pencil")
+                                                            .font(.subheadline.weight(.semibold))
+                                                        Text("Edit")
+                                                            .font(.caption2.weight(.semibold))
+                                                    }
                                                     .foregroundStyle(violet)
                                                     .padding(.horizontal, 10)
-                                                    .padding(.vertical, 4)
+                                                    .padding(.vertical, 10)
                                                     .background(violet.opacity(0.1))
-                                                    .clipShape(Capsule())
-
-                                                Spacer()
-
-                                                Text(event.price)
-                                                    .font(.caption.weight(.semibold))
-                                                    .foregroundStyle(Color.secondary)
-
-                                                Button {
-                                                    authManager.toggleSavedEvent(event.id)
-                                                } label: {
-                                                    Image(systemName: isSaved ? "bookmark.fill" : "bookmark")
-                                                        .foregroundStyle(violet)
+                                                    .clipShape(RoundedRectangle(cornerRadius: 12))
                                                 }
                                                 .buttonStyle(.borderless)
                                             }
-
-                                            Text(event.title)
-                                                .font(.headline)
-                                                .foregroundStyle(Color.primary)
-                                                .multilineTextAlignment(.leading)
-
-                                            VStack(alignment: .leading, spacing: 4) {
-                                                Label(event.time, systemImage: "clock")
-                                                Label(event.location, systemImage: "mappin.and.ellipse")
-                                            }
-                                            .font(.subheadline)
-                                            .foregroundStyle(Color.secondary)
                                         }
                                     }
                                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -219,14 +275,18 @@ struct HomeView: View {
                 .frame(maxWidth: .infinity)
             }
             .background(Color.white.ignoresSafeArea())
+            #if os(iOS)
+            .toolbar(.hidden, for: .navigationBar)
+            #endif
             .navigationDestination(for: UpcomingEvent.self) { event in
                 EventDetailView(
                     event: event,
-                    isSaved: authManager.profile.savedEventIDs.contains(event.id),
-                    isJoined: authManager.profile.joinedEventIDs.contains(event.id),
-                    onToggleSave: { authManager.toggleSavedEvent(event.id) },
-                    onToggleJoin: { authManager.toggleJoinedEvent(event.id) }
+                    authManager: authManager,
+                    eventManager: eventManager
                 )
+            }
+            .navigationDestination(item: $eventToEdit) { event in
+                EditEventView(event: event, eventManager: eventManager)
             }
         }
         .tint(violet)

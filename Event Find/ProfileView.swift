@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ProfileView: View {
     @ObservedObject var authManager: AuthManager
+    @ObservedObject var eventManager: EventManager
 
     private let violet = Color(red: 0.42, green: 0.15, blue: 0.82)
 
@@ -12,150 +13,193 @@ struct ProfileView: View {
         return letters.isEmpty ? "U" : letters
     }
 
+    private var myEvents: [UpcomingEvent] {
+        let uid = authManager.currentUserID
+        guard !uid.isEmpty else { return [] }
+        return eventManager.events.filter { $0.createdBy == uid }
+    }
+
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(spacing: 20) {
-                    VStack(spacing: 10) {
-                        Text(initials)
-                            .font(.title.bold())
+        ScrollView {
+            VStack(spacing: 20) {
+                VStack(spacing: 10) {
+                    Text(initials)
+                        .font(.title.bold())
+                        .foregroundStyle(violet)
+                        .frame(width: 84, height: 84)
+                        .background(violet.opacity(0.12))
+                        .clipShape(Circle())
+
+                    Text(authManager.profile.name.isEmpty ? "User" : authManager.profile.name)
+                        .font(.title2.bold())
+                        .foregroundStyle(Color.primary)
+
+                    Text(authManager.profile.email)
+                        .font(.subheadline)
+                        .foregroundStyle(Color.secondary)
+                }
+                .padding(.top, 8)
+
+                HStack(spacing: 12) {
+                    VStack(spacing: 4) {
+                        Text("\(authManager.profile.goingEventIDs.count)")
+                            .font(.title3.bold())
                             .foregroundStyle(violet)
-                            .frame(width: 84, height: 84)
-                            .background(violet.opacity(0.12))
-                            .clipShape(Circle())
-
-                        Text(authManager.profile.name.isEmpty ? "User" : authManager.profile.name)
-                            .font(.title2.bold())
-                            .foregroundStyle(Color.primary)
-
-                        Text(authManager.profile.email)
-                            .font(.subheadline)
+                        Text("Going")
+                            .font(.caption)
                             .foregroundStyle(Color.secondary)
                     }
-                    .padding(.top, 8)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+                    .background(violet.opacity(0.06))
+                    .clipShape(RoundedRectangle(cornerRadius: 14))
 
-                    HStack(spacing: 12) {
-                        VStack(spacing: 4) {
-                            Text("\(authManager.profile.savedEventIDs.count)")
-                                .font(.title3.bold())
-                                .foregroundStyle(violet)
-                            Text("Saved")
-                                .font(.caption)
-                                .foregroundStyle(Color.secondary)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 12)
-                        .background(violet.opacity(0.06))
-                        .clipShape(RoundedRectangle(cornerRadius: 14))
-
-                        VStack(spacing: 4) {
-                            Text("\(authManager.profile.joinedEventIDs.count)")
-                                .font(.title3.bold())
-                                .foregroundStyle(violet)
-                            Text("Joined")
-                                .font(.caption)
-                                .foregroundStyle(Color.secondary)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 12)
-                        .background(violet.opacity(0.06))
-                        .clipShape(RoundedRectangle(cornerRadius: 14))
+                    VStack(spacing: 4) {
+                        Text("\(myEvents.count)")
+                            .font(.title3.bold())
+                            .foregroundStyle(violet)
+                        Text("Created")
+                            .font(.caption)
+                            .foregroundStyle(Color.secondary)
                     }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+                    .background(violet.opacity(0.06))
+                    .clipShape(RoundedRectangle(cornerRadius: 14))
+                }
 
-                    VStack(alignment: .leading, spacing: 14) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("Bio")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(violet)
-                            Text(authManager.profile.bio.isEmpty ? "No bio added yet." : authManager.profile.bio)
-                                .font(.subheadline)
-                                .foregroundStyle(authManager.profile.bio.isEmpty ? Color.secondary : Color.primary)
-                        }
+                if let profileError = authManager.profileErrorMessage {
+                    Text(profileError)
+                        .font(.footnote)
+                        .foregroundStyle(Color.red)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
 
-                        Divider()
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        Text("My Events")
+                            .font(.headline)
+                            .foregroundStyle(Color.primary)
 
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("City")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(violet)
-                            Text(authManager.profile.city.isEmpty ? "Not set" : authManager.profile.city)
-                                .font(.subheadline)
-                                .foregroundStyle(authManager.profile.city.isEmpty ? Color.secondary : Color.primary)
-                        }
+                        Spacer()
 
-                        Divider()
-
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("Phone")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(violet)
-                            Text(authManager.profile.phone.isEmpty ? "Not set" : authManager.profile.phone)
-                                .font(.subheadline)
-                                .foregroundStyle(authManager.profile.phone.isEmpty ? Color.secondary : Color.primary)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(16)
-                    .background(Color.white)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 16)
-                            .stroke(violet.opacity(0.2), lineWidth: 1)
-                    )
-                    .clipShape(RoundedRectangle(cornerRadius: 16))
-
-                    if let profileError = authManager.profileErrorMessage {
-                        Text(profileError)
-                            .font(.footnote)
-                            .foregroundStyle(Color.red)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-
-                    VStack(spacing: 12) {
                         NavigationLink {
-                            EditProfileView(authManager: authManager)
+                            AddEventView(
+                                eventManager: eventManager,
+                                userID: authManager.currentUserID
+                            )
                         } label: {
-                            Text("Edit Profile")
-                                .fontWeight(.semibold)
-                                .foregroundStyle(Color.white)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 14)
-                                .background(violet)
-                                .clipShape(Capsule())
-                        }
-                        .buttonStyle(.plain)
-
-                        Button {
-                            authManager.signOut()
-                        } label: {
-                            Text("Logout")
-                                .fontWeight(.semibold)
+                            Label("Add", systemImage: "plus")
+                                .font(.caption.weight(.semibold))
                                 .foregroundStyle(violet)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 14)
-                                .background(Color.white)
-                                .overlay(
-                                    Capsule()
-                                        .stroke(violet.opacity(0.45), lineWidth: 1.2)
-                                )
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(violet.opacity(0.1))
                                 .clipShape(Capsule())
                         }
                         .buttonStyle(.plain)
+                    }
+
+                    if myEvents.isEmpty {
+                        Text("You haven't created any events yet.")
+                            .font(.subheadline)
+                            .foregroundStyle(Color.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(16)
+                            .background(violet.opacity(0.04))
+                            .clipShape(RoundedRectangle(cornerRadius: 14))
+                    } else {
+                        ForEach(myEvents) { event in
+                            HStack(spacing: 12) {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(event.title)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(Color.primary)
+
+                                    Text("\(event.month) \(event.day) • \(event.time) • \(event.location)")
+                                        .font(.caption)
+                                        .foregroundStyle(Color.secondary)
+                                }
+
+                                Spacer()
+
+                                NavigationLink {
+                                    EditEventView(event: event, eventManager: eventManager)
+                                } label: {
+                                    Text("Edit")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(Color.white)
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 6)
+                                        .background(violet)
+                                        .clipShape(Capsule())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            .padding(14)
+                            .background(Color.white)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 14)
+                                    .stroke(violet.opacity(0.2), lineWidth: 1)
+                            )
+                            .clipShape(RoundedRectangle(cornerRadius: 14))
+                        }
                     }
                 }
-                .padding(20)
-                .frame(maxWidth: 500)
-                .frame(maxWidth: .infinity)
+
+                VStack(spacing: 12) {
+                    NavigationLink {
+                        EditProfileView(authManager: authManager)
+                    } label: {
+                        Text("Edit Profile")
+                            .fontWeight(.semibold)
+                            .foregroundStyle(Color.white)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 14)
+                            .background(violet)
+                            .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        authManager.signOut()
+                    } label: {
+                        Text("Logout")
+                            .fontWeight(.semibold)
+                            .foregroundStyle(violet)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 14)
+                            .background(Color.white)
+                            .overlay(
+                                Capsule()
+                                    .stroke(violet.opacity(0.45), lineWidth: 1.2)
+                            )
+                            .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
             }
-            .background(Color.white.ignoresSafeArea())
-            .navigationTitle("Profile")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .task {
-                await authManager.loadProfile()
+            .padding(20)
+            .frame(maxWidth: 500)
+            .frame(maxWidth: .infinity)
+        }
+        .background(Color.white.ignoresSafeArea())
+        .navigationTitle("Profile")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(true)
+        .toolbar(.visible, for: .navigationBar)
+        .toolbarBackground(Color.white, for: .navigationBar)
+        .toolbarBackground(.visible, for: .navigationBar)
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                NavBackButton()
             }
         }
-        .tint(violet)
+        #endif
+        .task {
+            await authManager.loadProfile()
+        }
     }
 }
 
@@ -164,9 +208,6 @@ struct EditProfileView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var name = ""
-    @State private var bio = ""
-    @State private var city = ""
-    @State private var phone = ""
 
     private let violet = Color(red: 0.42, green: 0.15, blue: 0.82)
 
@@ -189,64 +230,6 @@ struct EditProfileView: View {
                                 .stroke(violet.opacity(0.45), lineWidth: 1.2)
                         )
                         .clipShape(Capsule())
-                }
-
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("City")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(violet)
-                        .padding(.horizontal, 6)
-
-                    TextField("City", text: $city)
-                        .textFieldStyle(.plain)
-                        .padding(.horizontal, 18)
-                        .padding(.vertical, 14)
-                        .background(Color.white)
-                        .overlay(
-                            Capsule()
-                                .stroke(violet.opacity(0.45), lineWidth: 1.2)
-                        )
-                        .clipShape(Capsule())
-                }
-
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Phone")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(violet)
-                        .padding(.horizontal, 6)
-
-                    TextField("Phone", text: $phone)
-                        .textFieldStyle(.plain)
-                        #if os(iOS)
-                        .keyboardType(.phonePad)
-                        #endif
-                        .padding(.horizontal, 18)
-                        .padding(.vertical, 14)
-                        .background(Color.white)
-                        .overlay(
-                            Capsule()
-                                .stroke(violet.opacity(0.45), lineWidth: 1.2)
-                        )
-                        .clipShape(Capsule())
-                }
-
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Bio")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(violet)
-                        .padding(.horizontal, 6)
-
-                    TextField("Tell people about yourself", text: $bio, axis: .vertical)
-                        .textFieldStyle(.plain)
-                        .lineLimit(3...6)
-                        .padding(.horizontal, 18)
-                        .padding(.vertical, 14)
-                        .background(Color.white)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 18)
-                                .stroke(violet.opacity(0.45), lineWidth: 1.2)
-                        )
-                        .clipShape(RoundedRectangle(cornerRadius: 18))
                 }
 
                 if let errorMessage = authManager.profileErrorMessage {
@@ -285,24 +268,25 @@ struct EditProfileView: View {
         .navigationTitle("Edit Profile")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(true)
+        .toolbar(.visible, for: .navigationBar)
+        .toolbarBackground(Color.white, for: .navigationBar)
+        .toolbarBackground(.visible, for: .navigationBar)
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                NavBackButton()
+            }
+        }
         #endif
         .onAppear {
             authManager.profileErrorMessage = nil
             name = authManager.profile.name
-            bio = authManager.profile.bio
-            city = authManager.profile.city
-            phone = authManager.profile.phone
         }
     }
 
     private func save() {
         Task {
-            let success = await authManager.updateProfile(
-                name: name,
-                bio: bio,
-                city: city,
-                phone: phone
-            )
+            let success = await authManager.updateProfile(name: name)
             if success {
                 dismiss()
             }
@@ -311,5 +295,7 @@ struct EditProfileView: View {
 }
 
 #Preview {
-    ProfileView(authManager: AuthManager())
+    NavigationStack {
+        ProfileView(authManager: AuthManager(), eventManager: EventManager(startListening: false))
+    }
 }

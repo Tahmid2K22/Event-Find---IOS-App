@@ -4,14 +4,33 @@ import FirebaseCore
 import FirebaseFirestore
 import Foundation
 
-struct UserProfile {
+struct UserProfile: Decodable {
     var name: String = ""
     var email: String = ""
-    var bio: String = ""
-    var city: String = ""
-    var phone: String = ""
-    var savedEventIDs: Set<String> = []
-    var joinedEventIDs: Set<String> = []
+    var goingEventIDs: Set<String> = []
+
+    enum CodingKeys: String, CodingKey {
+        case name
+        case email
+        case goingEventIds
+        case joinedEventIds
+    }
+
+    init(name: String = "", email: String = "", goingEventIDs: Set<String> = []) {
+        self.name = name
+        self.email = email
+        self.goingEventIDs = goingEventIDs
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.name = try container.decodeIfPresent(String.self, forKey: .name) ?? ""
+        self.email = try container.decodeIfPresent(String.self, forKey: .email) ?? ""
+
+        let going = try container.decodeIfPresent([String].self, forKey: .goingEventIds)
+        let joined = try container.decodeIfPresent([String].self, forKey: .joinedEventIds)
+        self.goingEventIDs = Set(going ?? joined ?? [])
+    }
 }
 
 @MainActor
@@ -113,11 +132,7 @@ final class AuthManager: ObservableObject {
             let initialProfile: [String: Any] = [
                 "name": trimmedName,
                 "email": trimmedEmail,
-                "bio": "",
-                "city": "",
-                "phone": "",
-                "savedEventIds": [],
-                "joinedEventIds": [],
+                "goingEventIds": [],
                 "createdAt": FieldValue.serverTimestamp()
             ]
             try await Firestore.firestore()
@@ -146,27 +161,20 @@ final class AuthManager: ObservableObject {
 
         do {
             let snapshot = try await docRef.getDocument()
-            if let data = snapshot.data() {
-                let savedIDs = data["savedEventIds"] as? [String] ?? []
-                let joinedIDs = data["joinedEventIds"] as? [String] ?? []
-                profile = UserProfile(
-                    name: (data["name"] as? String) ?? fallbackName,
-                    email: (data["email"] as? String) ?? fallbackEmail,
-                    bio: (data["bio"] as? String) ?? "",
-                    city: (data["city"] as? String) ?? "",
-                    phone: (data["phone"] as? String) ?? "",
-                    savedEventIDs: Set(savedIDs),
-                    joinedEventIDs: Set(joinedIDs)
-                )
+            if let data = snapshot.data(),
+               var decoded = FirestoreJSON.decode(UserProfile.self, from: data) {
+                if decoded.name.isEmpty {
+                    decoded.name = fallbackName
+                }
+                if decoded.email.isEmpty {
+                    decoded.email = fallbackEmail
+                }
+                profile = decoded
             } else {
                 let initialData: [String: Any] = [
                     "name": fallbackName,
                     "email": fallbackEmail,
-                    "bio": "",
-                    "city": "",
-                    "phone": "",
-                    "savedEventIds": [],
-                    "joinedEventIds": [],
+                    "goingEventIds": [],
                     "createdAt": FieldValue.serverTimestamp()
                 ]
                 try await docRef.setData(initialData, merge: true)
@@ -178,11 +186,8 @@ final class AuthManager: ObservableObject {
         }
     }
 
-    func updateProfile(name: String, bio: String, city: String, phone: String) async -> Bool {
+    func updateProfile(name: String) async -> Bool {
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedBio = bio.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedCity = city.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedPhone = phone.trimmingCharacters(in: .whitespacesAndNewlines)
 
         guard !trimmedName.isEmpty else {
             profileErrorMessage = "Full name cannot be empty."
@@ -209,9 +214,6 @@ final class AuthManager: ObservableObject {
             let updates: [String: Any] = [
                 "name": trimmedName,
                 "email": emailValue,
-                "bio": trimmedBio,
-                "city": trimmedCity,
-                "phone": trimmedPhone,
                 "updatedAt": FieldValue.serverTimestamp()
             ]
 
@@ -222,9 +224,6 @@ final class AuthManager: ObservableObject {
 
             profile.name = trimmedName
             profile.email = emailValue
-            profile.bio = trimmedBio
-            profile.city = trimmedCity
-            profile.phone = trimmedPhone
             return true
         } catch {
             profileErrorMessage = error.localizedDescription
@@ -232,36 +231,27 @@ final class AuthManager: ObservableObject {
         }
     }
 
-    func toggleSavedEvent(_ eventID: String) {
-        let isCurrentlySaved = profile.savedEventIDs.contains(eventID)
-        if isCurrentlySaved {
-            profile.savedEventIDs.remove(eventID)
+    func toggleGoingEvent(_ eventID: String) {
+        let isCurrentlyGoing = profile.goingEventIDs.contains(eventID)
+        if isCurrentlyGoing {
+            profile.goingEventIDs.remove(eventID)
         } else {
-            profile.savedEventIDs.insert(eventID)
+            profile.goingEventIDs.insert(eventID)
         }
-        updateUserEventSet(field: "savedEventIds", eventID: eventID, add: !isCurrentlySaved)
-    }
 
-    func toggleJoinedEvent(_ eventID: String) {
-        let isCurrentlyJoined = profile.joinedEventIDs.contains(eventID)
-        if isCurrentlyJoined {
-            profile.joinedEventIDs.remove(eventID)
-        } else {
-            profile.joinedEventIDs.insert(eventID)
-        }
-        updateUserEventSet(field: "joinedEventIds", eventID: eventID, add: !isCurrentlyJoined)
-    }
-
-    private func updateUserEventSet(field: String, eventID: String, add: Bool) {
         guard FirebaseApp.app() != nil, let uid = (user ?? Auth.auth().currentUser)?.uid else { return }
-        let update: [String: Any] = [
-            field: add ? FieldValue.arrayUnion([eventID]) : FieldValue.arrayRemove([eventID])
+        let userUpdate: [String: Any] = [
+            "goingEventIds": isCurrentlyGoing ? FieldValue.arrayRemove([eventID]) : FieldValue.arrayUnion([eventID])
         ]
+        let delta = Int64(isCurrentlyGoing ? -1 : 1)
+
         Task {
-            try? await Firestore.firestore()
-                .collection("users")
-                .document(uid)
-                .setData(update, merge: true)
+            let db = Firestore.firestore()
+            try? await db.collection("users").document(uid).setData(userUpdate, merge: true)
+            try? await db.collection("events").document(eventID).setData(
+                ["goingCount": FieldValue.increment(delta)],
+                merge: true
+            )
         }
     }
 

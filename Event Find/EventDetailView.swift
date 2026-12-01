@@ -2,18 +2,30 @@ import SwiftUI
 
 struct EventDetailView: View {
     let event: UpcomingEvent
-    let isSaved: Bool
-    let isJoined: Bool
-    var onToggleSave: () -> Void = {}
-    var onToggleJoin: () -> Void = {}
+    @ObservedObject var authManager: AuthManager
+    @ObservedObject var eventManager: EventManager
+    @Environment(\.dismiss) private var dismiss
 
     private let violet = Color(red: 0.42, green: 0.15, blue: 0.82)
+
+    private var liveEvent: UpcomingEvent {
+        eventManager.events.first(where: { $0.id == event.id }) ?? event
+    }
+
+    private var isGoing: Bool {
+        authManager.profile.goingEventIDs.contains(liveEvent.id)
+    }
+
+    private var isCreator: Bool {
+        let uid = authManager.currentUserID
+        return !uid.isEmpty && liveEvent.createdBy == uid
+    }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 HStack {
-                    Text(event.category)
+                    Text(liveEvent.category)
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(violet)
                         .padding(.horizontal, 12)
@@ -23,19 +35,20 @@ struct EventDetailView: View {
 
                     Spacer()
 
-                    Text(event.price)
+                    Text(liveEvent.price)
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(violet)
                 }
 
-                Text(event.title)
+                Text(liveEvent.title)
                     .font(.title.bold())
                     .foregroundStyle(Color.primary)
 
                 VStack(alignment: .leading, spacing: 12) {
-                    Label("\(event.month) \(event.day)", systemImage: "calendar")
-                    Label(event.time, systemImage: "clock")
-                    Label(event.location, systemImage: "mappin.and.ellipse")
+                    Label("\(liveEvent.month) \(liveEvent.day)", systemImage: "calendar")
+                    Label(liveEvent.time, systemImage: "clock")
+                    Label(liveEvent.location, systemImage: "mappin.and.ellipse")
+                    Label("\(liveEvent.goingCount) going", systemImage: "checkmark.circle")
                 }
                 .font(.subheadline)
                 .foregroundStyle(Color.secondary)
@@ -53,21 +66,44 @@ struct EventDetailView: View {
                         .font(.headline)
                         .foregroundStyle(Color.primary)
 
-                    Text(event.description)
+                    Text(liveEvent.description)
                         .font(.body)
                         .foregroundStyle(Color.secondary)
                 }
 
-                Button(action: onToggleJoin) {
-                    Text(isJoined ? "Registered" : "Join Event")
-                        .fontWeight(.semibold)
-                        .foregroundStyle(isJoined ? violet : Color.white)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 14)
-                        .background(isJoined ? violet.opacity(0.12) : violet)
-                        .clipShape(Capsule())
+                VStack(spacing: 12) {
+                    Button {
+                        authManager.toggleGoingEvent(liveEvent.id)
+                    } label: {
+                        Label("Going", systemImage: isGoing ? "checkmark.circle.fill" : "checkmark.circle")
+                            .fontWeight(.semibold)
+                            .foregroundStyle(isGoing ? violet : Color.white)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 14)
+                            .background(isGoing ? violet.opacity(0.12) : violet)
+                            .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+
+                    if isCreator {
+                        NavigationLink {
+                            EditEventView(event: liveEvent, eventManager: eventManager)
+                        } label: {
+                            Text("Edit Event")
+                                .fontWeight(.semibold)
+                                .foregroundStyle(violet)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 14)
+                                .background(Color.white)
+                                .overlay(
+                                    Capsule()
+                                        .stroke(violet.opacity(0.45), lineWidth: 1.2)
+                                )
+                                .clipShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
-                .buttonStyle(.plain)
                 .padding(.top, 8)
             }
             .padding(20)
@@ -78,13 +114,19 @@ struct EventDetailView: View {
         .navigationTitle("Event Details")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
-        #endif
+        .navigationBarBackButtonHidden(true)
+        .toolbar(.visible, for: .navigationBar)
+        .toolbarBackground(Color.white, for: .navigationBar)
+        .toolbarBackground(.visible, for: .navigationBar)
         .toolbar {
-            ToolbarItem(placement: .automatic) {
-                Button(action: onToggleSave) {
-                    Image(systemName: isSaved ? "bookmark.fill" : "bookmark")
-                        .foregroundStyle(violet)
-                }
+            ToolbarItem(placement: .topBarLeading) {
+                NavBackButton()
+            }
+        }
+        #endif
+        .onChange(of: eventManager.events) { _, newEvents in
+            if !newEvents.contains(where: { $0.id == event.id }) {
+                dismiss()
             }
         }
     }
@@ -94,8 +136,8 @@ struct EventDetailView: View {
     NavigationStack {
         EventDetailView(
             event: UpcomingEvent.previewEvents[0],
-            isSaved: false,
-            isJoined: false
+            authManager: AuthManager(),
+            eventManager: EventManager(startListening: false)
         )
     }
 }
