@@ -1,59 +1,102 @@
 import SwiftUI
 
 struct LoginView: View {
+    @ObservedObject var authManager: AuthManager
     var onSwitchToRegister: () -> Void = {}
 
     @State private var email = ""
-    @State private var password = ""
-    @State private var errorMessage: String?
+    @State private var pass = ""
+
+    private let violet = Color(red: 0.42, green: 0.15, blue: 0.82)
 
     var body: some View {
-        VStack(spacing: 16) {
-            Text("Login")
-                .font(.title.bold())
-                .foregroundStyle(Color.authPrimary)
-                .frame(maxWidth: .infinity, alignment: .leading)
+        VStack(spacing: 24) {
+            VStack(spacing: 6) {
+                Text("Event Find")
+                    .font(.largeTitle.bold())
+                    .foregroundStyle(violet)
 
-            VStack(spacing: 12) {
-                TextField("Email", text: $email)
-                    .authEmailFieldBehavior()
-                    .authFieldStyle()
-
-                SecureField("Password", text: $password)
-                    .authFieldStyle()
+                Text("Login")
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(Color.secondary)
             }
 
-            if let errorMessage {
+            VStack(spacing: 14) {
+                TextField("Email", text: $email)
+                    .textFieldStyle(.plain)
+                    .autocorrectionDisabled()
+                    #if os(iOS)
+                    .keyboardType(.emailAddress)
+                    .textInputAutocapitalization(.never)
+                    #endif
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 14)
+                    .background(Color.white)
+                    .overlay(
+                        Capsule()
+                            .stroke(violet.opacity(0.45), lineWidth: 1.2)
+                    )
+                    .clipShape(Capsule())
+
+                SecureField("Password", text: $pass)
+                    .textFieldStyle(.plain)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 14)
+                    .background(Color.white)
+                    .overlay(
+                        Capsule()
+                            .stroke(violet.opacity(0.45), lineWidth: 1.2)
+                    )
+                    .clipShape(Capsule())
+            }
+
+            if let errorMessage = authManager.errorMessage {
                 Text(errorMessage)
                     .font(.footnote)
-                    .foregroundStyle(Color.authPrimary)
+                    .foregroundStyle(Color.red)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 6)
             }
 
-            Button("Login", action: submit)
-                .buttonStyle(AuthPrimaryButtonStyle())
-
-            Button("Don't have an account? Register", action: onSwitchToRegister)
-                .font(.footnote)
-                .foregroundStyle(Color.authPrimary)
+            VStack(spacing: 14) {
+                Button(action: submit) {
+                    Group {
+                        if authManager.isLoading {
+                            ProgressView()
+                                .tint(Color.white)
+                        } else {
+                            Text("Login")
+                                .fontWeight(.semibold)
+                        }
+                    }
+                    .foregroundStyle(Color.white)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 14)
+                    .background(violet)
+                    .clipShape(Capsule())
+                }
                 .buttonStyle(.plain)
+                .disabled(authManager.isLoading)
+
+                Button("Don't have an account? Register", action: onSwitchToRegister)
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(violet)
+                    .buttonStyle(.plain)
+            }
         }
-        .frame(maxWidth: 380)
-        .padding(24)
+        .frame(maxWidth: 360)
+        .padding(.horizontal, 24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.authBackground.ignoresSafeArea())
+        .background(Color.white.ignoresSafeArea())
     }
 
     private func submit() {
-        let trimmedEmail = email.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedEmail.isEmpty, !password.isEmpty else {
-            errorMessage = "Please enter your email and password."
-            return
+        Task {
+            await authManager.signIn(email: email, password: pass)
         }
-        errorMessage = nil
     }
 }
 
 #Preview {
-    LoginView()
+    LoginView(authManager: AuthManager())
 }
