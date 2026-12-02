@@ -102,7 +102,7 @@ struct RegistrationView: View {
                 .buttonStyle(.plain)
                 .disabled(authManager.isLoading)
 
-                Button("Already have an account? Login", action: onSwitchToLogin)
+                Button("Want to Login?", action: onSwitchToLogin)
                     .font(.footnote.weight(.medium))
                     .foregroundStyle(violet)
                     .buttonStyle(.plain)

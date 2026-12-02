@@ -33,6 +33,12 @@ struct UserProfile: Decodable {
     }
 }
 
+enum ProfileUpdateResult {
+    case updated
+    case emailVerificationSent(String)
+    case failed
+}
+
 @MainActor
 final class AuthManager: ObservableObject {
     @Published var user: User?
@@ -155,9 +161,15 @@ final class AuthManager: ObservableObject {
         profileErrorMessage = nil
         defer { isProfileLoading = false }
 
-        let fallbackName = targetUser.displayName ?? ""
-        let fallbackEmail = targetUser.email ?? ""
-        let docRef = Firestore.firestore().collection("users").document(targetUser.uid)
+        try? await targetUser.reload()
+        let refreshedUser = Auth.auth().currentUser ?? targetUser
+        if user?.uid == refreshedUser.uid {
+            user = refreshedUser
+        }
+
+        let fallbackName = refreshedUser.displayName ?? ""
+        let fallbackEmail = refreshedUser.email ?? ""
+        let docRef = Firestore.firestore().collection("users").document(refreshedUser.uid)
 
         do {
             let snapshot = try await docRef.getDocument()
@@ -166,7 +178,10 @@ final class AuthManager: ObservableObject {
                 if decoded.name.isEmpty {
                     decoded.name = fallbackName
                 }
-                if decoded.email.isEmpty {
+                if !fallbackEmail.isEmpty && decoded.email != fallbackEmail {
+                    decoded.email = fallbackEmail
+                    try? await docRef.setData(["email": fallbackEmail], merge: true)
+                } else if decoded.email.isEmpty {
                     decoded.email = fallbackEmail
                 }
                 profile = decoded
@@ -186,17 +201,61 @@ final class AuthManager: ObservableObject {
         }
     }
 
-    func updateProfile(name: String) async -> Bool {
+    func updateProfile(
+        name: String,
+        email: String,
+        currentPassword: String = "",
+        newPassword: String = "",
+        confirmPassword: String = ""
+    ) async -> ProfileUpdateResult {
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedEmail = email.trimmingCharacters(in: .whitespacesAndNewlines)
 
         guard !trimmedName.isEmpty else {
             profileErrorMessage = "Full name cannot be empty."
-            return false
+            return .failed
+        }
+
+        guard isValidEmail(trimmedEmail) else {
+            profileErrorMessage = "Please enter a valid email address."
+            return .failed
+        }
+
+        let wantsPasswordChange = !newPassword.isEmpty || !confirmPassword.isEmpty
+        if wantsPasswordChange {
+            guard newPassword.count >= 6 else {
+                profileErrorMessage = "New password must be at least 6 characters."
+                return .failed
+            }
+            guard newPassword == confirmPassword else {
+                profileErrorMessage = "New passwords do not match."
+                return .failed
+            }
         }
 
         guard FirebaseApp.app() != nil, let currentUser = user ?? Auth.auth().currentUser else {
             profileErrorMessage = "Please sign in to update your profile."
-            return false
+            return .failed
+        }
+
+        let existingEmail = currentUser.email ?? profile.email
+        let wantsEmailChange = trimmedEmail.caseInsensitiveCompare(existingEmail) != .orderedSame
+        let wantsNameChange = trimmedName != profile.name || currentUser.displayName != trimmedName
+
+        guard wantsNameChange || wantsEmailChange || wantsPasswordChange else {
+            profileErrorMessage = nil
+            return .updated
+        }
+
+        if wantsEmailChange || wantsPasswordChange {
+            guard !currentPassword.isEmpty else {
+                profileErrorMessage = "Please enter your current password to change your email or password."
+                return .failed
+            }
+            guard !existingEmail.isEmpty else {
+                profileErrorMessage = "Current account email is unavailable."
+                return .failed
+            }
         }
 
         isProfileLoading = true
@@ -204,31 +263,56 @@ final class AuthManager: ObservableObject {
         defer { isProfileLoading = false }
 
         do {
-            if currentUser.displayName != trimmedName {
-                let changeRequest = currentUser.createProfileChangeRequest()
-                changeRequest.displayName = trimmedName
-                try await changeRequest.commitChanges()
+            if wantsEmailChange || wantsPasswordChange {
+                let credential = EmailAuthProvider.credential(withEmail: existingEmail, password: currentPassword)
+                try await currentUser.reauthenticate(with: credential)
             }
 
-            let emailValue = currentUser.email ?? profile.email
-            let updates: [String: Any] = [
-                "name": trimmedName,
-                "email": emailValue,
-                "updatedAt": FieldValue.serverTimestamp()
-            ]
+            if wantsEmailChange {
+                try await currentUser.sendEmailVerification(beforeUpdatingEmail: trimmedEmail)
+            }
 
-            try await Firestore.firestore()
-                .collection("users")
-                .document(currentUser.uid)
-                .setData(updates, merge: true)
+            if wantsPasswordChange {
+                try await currentUser.updatePassword(to: newPassword)
+            }
 
-            profile.name = trimmedName
-            profile.email = emailValue
-            return true
+            if wantsNameChange {
+                if currentUser.displayName != trimmedName {
+                    let changeRequest = currentUser.createProfileChangeRequest()
+                    changeRequest.displayName = trimmedName
+                    try await changeRequest.commitChanges()
+                }
+
+                let updates: [String: Any] = [
+                    "name": trimmedName,
+                    "email": existingEmail,
+                    "updatedAt": FieldValue.serverTimestamp()
+                ]
+
+                try await Firestore.firestore()
+                    .collection("users")
+                    .document(currentUser.uid)
+                    .setData(updates, merge: true)
+
+                profile.name = trimmedName
+                profile.email = existingEmail
+            }
+
+            user = Auth.auth().currentUser ?? currentUser
+            return wantsEmailChange ? .emailVerificationSent(trimmedEmail) : .updated
         } catch {
             profileErrorMessage = error.localizedDescription
+            return .failed
+        }
+    }
+
+    private func isValidEmail(_ email: String) -> Bool {
+        guard !email.isEmpty, !email.contains(where: \.isWhitespace) else { return false }
+        let parts = email.split(separator: "@", omittingEmptySubsequences: false)
+        guard parts.count == 2, !parts[0].isEmpty, parts[1].contains("."), !parts[1].hasPrefix("."), !parts[1].hasSuffix(".") else {
             return false
         }
+        return true
     }
 
     func toggleGoingEvent(_ eventID: String) {
